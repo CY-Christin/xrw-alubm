@@ -1,0 +1,8 @@
+name = "d1-gallery"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "./build/client"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "<your-d1-database-name>"
+database_id = "<your-d1-database-id>"

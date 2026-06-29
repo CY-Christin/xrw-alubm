@@ -1,0 +1,40 @@
+{
+  "name": "d1-gallery-v2",
+  "private": true,
+  "sideEffects": false,
+  "type": "module",
+  "scripts": {
+    "build": "remix vite:build",
+    "dev": "remix vite:dev",
+    "preview": "npm run build && wrangler pages dev ./build/client",
+    "deploy": "npm run build && wrangler pages deploy ./build/client"
+  },
+  "dependencies": {
+    "@marsidev/react-turnstile": "^1.4.1",
+    "@remix-run/cloudflare": "^2.8.0",
+    "@remix-run/cloudflare-pages": "^2.8.0",
+    "@remix-run/react": "^2.8.0",
+    "hashids": "^2.3.0",
+    "isbot": "^4.1.0",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20240208.0",
+    "@remix-run/dev": "^2.8.0",
+    "@types/react": "^18.2.20",
+    "@types/react-dom": "^18.2.7",
+    "esbuild": "^0.27.2",
+    "typescript": "^5.1.6",
+    "vite": "^5.1.0",
+    "vite-tsconfig-paths": "^4.2.0",
+    "wrangler": "^3.28.1"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "volta": {
+    "node": "20.20.2",
+    "npm": "11.13.0"
+  }
+}

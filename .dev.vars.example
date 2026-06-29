@@ -1,0 +1,8 @@
+# Copy to `.dev.vars` for local dev, and set the same keys as Pages secrets
+# in production (`wrangler pages secret put <NAME>`).
+
+# Cookie signing secret — any long random string (e.g. `openssl rand -base64 32`)
+SESSION_SECRET="generate-a-long-random-string"
+
+# Cloudflare Turnstile secret key (server side), from the Turnstile dashboard
+TURNSTILE_SECRET_KEY="your-turnstile-secret-key"

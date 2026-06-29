@@ -1,0 +1,7 @@
+node_modules/
+build/
+.wrangler/
+.dev.vars
+.env
+.DS_Store
+*.local
