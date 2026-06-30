@@ -7,6 +7,9 @@ import { usePhotoDimensions } from "~/hooks/usePhotoDimensions";
 import JustifiedRows from "~/components/JustifiedRows";
 import Lightbox from "~/components/Lightbox";
 import ThemeToggle from "~/components/ThemeToggle";
+import LikeButton from "~/components/LikeButton";
+import { useLikes } from "~/hooks/useLikes";
+import { getAlbumLikeCount } from "~/utils/likes.server";
 
 interface Env {
   DB: D1Database;
@@ -34,12 +37,19 @@ export const loader = async ({ params, request, context }: LoaderFunctionArgs) =
     .bind(realId)
     .all();
 
-  return json({ album, photos });
+  const likeCount = await getAlbumLikeCount(env.DB, "original", realId);
+
+  return json({ album, photos, albumId: realId, likeCount });
 };
 
 export default function AlbumDetail() {
-  const { album, photos } = useLoaderData<typeof loader>();
+  const { album, photos, albumId, likeCount } = useLoaderData<typeof loader>();
   const navigate = useNavigate();
+  const { count, likePhoto, likeAlbum } = useLikes({
+    albumType: "original",
+    albumId,
+    initialCount: likeCount,
+  });
   const { photosWithDimensions } = usePhotoDimensions(
     photos as { id: number; album_id: number; url: string }[]
   );
@@ -76,6 +86,10 @@ export default function AlbumDetail() {
       </div>
 
       <h1 className="detail-title">{album.title as string}</h1>
+      <div className="detail-like-row">
+        <LikeButton count={count} onLike={likeAlbum} />
+        <span className="detail-like-hint">双击大图也能点赞</span>
+      </div>
 
       <JustifiedRows photos={photosWithDimensions} onOpen={open} />
 
@@ -86,6 +100,7 @@ export default function AlbumDetail() {
         onPrev={prev}
         onNext={next}
         onSelect={select}
+        onLikePhoto={likePhoto}
       />
     </div>
   );

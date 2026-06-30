@@ -1,23 +1,30 @@
 import { useEffect, useRef, useState } from "react";
 
 interface Props {
-  photos: { url: string }[];
+  photos: { url: string; id?: number }[];
   idx: number | null;
   onClose: () => void;
   onPrev: () => void;
   onNext: () => void;
   onSelect: (i: number) => void;
+  onLikePhoto?: (photoId: number) => void;
 }
 
 function LbImage({ src }: { src: string }) {
   const [loaded, setLoaded] = useState(false);
+  const ref = useRef<HTMLImageElement>(null);
 
   useEffect(() => {
     setLoaded(false);
+    // Neighbors are preloaded, so the image is usually cached and can finish
+    // before onLoad attaches — catch the already-complete case directly.
+    const el = ref.current;
+    if (el && el.complete && el.naturalWidth > 0) setLoaded(true);
   }, [src]);
 
   return (
     <img
+      ref={ref}
       key={src}
       src={src}
       alt=""
@@ -29,11 +36,17 @@ function LbImage({ src }: { src: string }) {
   );
 }
 
-export default function Lightbox({ photos, idx, onClose, onPrev, onNext, onSelect }: Props) {
+type Burst = { key: number; x: number; y: number };
+
+export default function Lightbox({ photos, idx, onClose, onPrev, onNext, onSelect, onLikePhoto }: Props) {
   const isOpen = idx !== null;
   const total = photos.length;
   const thumbsRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
   const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const lastTap = useRef(0);
+  const burstKey = useRef(0);
+  const [bursts, setBursts] = useState<Burst[]>([]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -65,7 +78,14 @@ export default function Lightbox({ photos, idx, onClose, onPrev, onNext, onSelec
     el?.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
   }, [idx]);
 
-  // Touch swipe on the stage → prev / next
+  // Like the current photo and spawn a heart at (x, y) relative to the stage.
+  const likeAt = (x: number, y: number) => {
+    const photoId = idx !== null ? photos[idx]?.id : undefined;
+    if (photoId != null && onLikePhoto) onLikePhoto(photoId);
+    setBursts((b) => [...b, { key: burstKey.current++, x, y }]);
+  };
+
+  // Touch swipe → prev/next; double-tap → like
   const onTouchStart = (e: React.TouchEvent) => {
     const t = e.touches[0];
     touchStart.current = { x: t.clientX, y: t.clientY };
@@ -77,11 +97,32 @@ export default function Lightbox({ photos, idx, onClose, onPrev, onNext, onSelec
     const t = e.changedTouches[0];
     const dx = t.clientX - start.x;
     const dy = t.clientY - start.y;
-    // horizontal intent only, with a minimum travel
+
+    // horizontal swipe
     if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) {
       if (dx < 0) onNext();
       else onPrev();
+      lastTap.current = 0;
+      return;
     }
+
+    // tap (negligible movement) → detect double-tap
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10) {
+      const now = performance.now();
+      if (now - lastTap.current < 300) {
+        const rect = stageRef.current?.getBoundingClientRect();
+        likeAt(t.clientX - (rect?.left ?? 0), t.clientY - (rect?.top ?? 0));
+        lastTap.current = 0;
+      } else {
+        lastTap.current = now;
+      }
+    }
+  };
+
+  const onDoubleClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const rect = e.currentTarget.getBoundingClientRect();
+    likeAt(e.clientX - rect.left, e.clientY - rect.top);
   };
 
   const counter =
@@ -100,8 +141,31 @@ export default function Lightbox({ photos, idx, onClose, onPrev, onNext, onSelec
         </button>
       </div>
 
-      <div className="lb-stage" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+      <div
+        className="lb-stage"
+        ref={stageRef}
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
+        onDoubleClick={onDoubleClick}
+      >
         {isOpen && idx !== null && <LbImage src={photos[idx].url} />}
+
+        {bursts.map((b) => (
+          <span
+            key={b.key}
+            className="lb-heart"
+            style={{ left: b.x, top: b.y }}
+            onAnimationEnd={() => setBursts((list) => list.filter((x) => x.key !== b.key))}
+            aria-hidden="true"
+          >
+            <svg width="64" height="64" viewBox="0 0 24 24">
+              <path
+                d="M12 21s-7.5-4.6-10-9.2C.7 9.1 1.6 5.6 4.7 4.5c2-.7 4 .1 5.1 1.8l.2.3.2-.3c1.1-1.7 3.1-2.5 5.1-1.8 3.1 1.1 4 4.6 2.7 7.3C19.5 16.4 12 21 12 21z"
+                fill="currentColor"
+              />
+            </svg>
+          </span>
+        ))}
 
         <button
           className="lb-nav prev"

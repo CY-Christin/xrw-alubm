@@ -1,5 +1,10 @@
 import { Links, Meta, Outlet, Scripts, ScrollRestoration } from "@remix-run/react";
+import type { LinksFunction } from "@remix-run/cloudflare";
 import "~/gallery.css";
+
+export const links: LinksFunction = () => [
+  { rel: "icon", href: "/favicon.svg?v=1", type: "image/svg+xml" },
+];
 
 export function Layout({ children }: { children: React.ReactNode }) {
   return (

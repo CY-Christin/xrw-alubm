@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   json,
   redirect,
@@ -6,8 +6,16 @@ import {
   type HeadersFunction,
   type LoaderFunctionArgs,
 } from "@remix-run/cloudflare";
-import { Form, Link, useActionData, useLoaderData, useNavigation } from "@remix-run/react";
-import { Turnstile } from "@marsidev/react-turnstile";
+import {
+  Form,
+  Link,
+  useActionData,
+  useLoaderData,
+  useNavigation,
+  useNavigationType,
+  type ShouldRevalidateFunction,
+} from "@remix-run/react";
+import { Turnstile, type TurnstileInstance } from "@marsidev/react-turnstile";
 import { encodeId } from "~/utils/hashids";
 import { createSessionStorage } from "~/sessions.server";
 import { verifyTurnstileToken } from "~/utils/turnstile.server";
@@ -18,8 +26,30 @@ import ThemeToggle from "~/components/ThemeToggle";
 const SITE_KEY = "your-turnstile-site-key";
 
 export const headers: HeadersFunction = ({ loaderHeaders }) => {
+  const h = new Headers();
   const cc = loaderHeaders.get("Cache-Control");
-  return cc ? { "Cache-Control": cc } : {};
+  if (cc) h.set("Cache-Control", cc);
+  // Forward the seed cookie set by the loader (reload / first-visit) onto the
+  // document response.
+  const sc = loaderHeaders.get("Set-Cookie");
+  if (sc) h.append("Set-Cookie", sc);
+  return h;
+};
+
+// Keep the album list stable when returning to the home page (e.g. the back
+// button or a swipe-back from a detail page) instead of re-rolling a new random
+// set. The list only changes on an explicit refresh: "换一批" sets a new `?r=`
+// seed (search changes → revalidates), and a full browser reload re-runs the
+// loader server-side. Arriving at "/" from another route reuses what was loaded.
+export const shouldRevalidate: ShouldRevalidateFunction = ({
+  currentUrl,
+  nextUrl,
+  defaultShouldRevalidate,
+}) => {
+  if (nextUrl.pathname === "/" && currentUrl.pathname !== "/") {
+    return false;
+  }
+  return defaultShouldRevalidate;
 };
 
 interface Env {
@@ -44,33 +74,89 @@ export const action = async ({ request, context }: ActionFunctionArgs) => {
   const token = formData.get("cf-turnstile-response") as string;
   const ip = request.headers.get("CF-Connecting-IP") || undefined;
 
-  if (!token) return json({ error: "请完成人机验证。" }, { status: 400 });
+  if (!token) {
+    return json({ error: "请完成人机验证。", retryable: true }, { status: 400 });
+  }
 
-  const isValid = await verifyTurnstileToken(token, env.TURNSTILE_SECRET_KEY, ip);
+  const { success, codes } = await verifyTurnstileToken(token, env.TURNSTILE_SECRET_KEY, ip);
 
-  if (isValid) {
+  if (success) {
     const { getSession, commitSession } = createSessionStorage(env);
     const session = await getSession(request.headers.get("Cookie"));
     session.set("isVerified", true);
     return redirect("/", { headers: { "Set-Cookie": await commitSession(session) } });
   }
 
-  return json({ error: "验证失败，请重试。" }, { status: 400 });
+  // Token reuse/expiry/transient errors are safe to silently retry with a fresh
+  // token; everything else gets a plain "try again".
+  const retryable =
+    codes.includes("timeout-or-duplicate") || codes.includes("internal-error");
+  return json(
+    { error: retryable ? "验证已过期，正在重试…" : "验证失败，请重试。", retryable },
+    { status: 400 }
+  );
 };
 
 export const loader = async ({ request, context }: LoaderFunctionArgs) => {
   const env = context.cloudflare.env as Env;
-  const { getSession } = createSessionStorage(env);
+  const { getSession, commitSession } = createSessionStorage(env);
   const session = await getSession(request.headers.get("Cookie"));
 
   if (!session.get("isVerified")) {
-    return json({ isVerified: false, albums: [], recentAlbums: [], homeSeed: "" });
+    // no-store so a back/bfcache restore never serves a stale gate (and a
+    // long-dead Turnstile token) from the edge or the browser.
+    return json(
+      { isVerified: false, albums: [], recentAlbums: [] },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   }
 
+  // The shuffle seeds live in the session cookie, not the URL: the list stays
+  // stable across back/forward/reload (the loader always reads the same seeds),
+  // and the URL stays clean. "换一批" hits `/?shuffle=random|recent` to rotate a
+  // seed, then we redirect back to a clean URL. Because the redirect target ("/")
+  // already has seeds in the cookie, it never redirects again — no loop.
   const url = new URL(request.url);
-  const homeSeed = url.searchParams.get("r") || Math.random().toString(36).slice(2, 12);
+  const rand = () => Math.random().toString(36).slice(2, 12);
+  const shuffle = url.searchParams.get("shuffle");
+  // A browser reload (Cmd+R → `max-age=0`, hard reload → `no-cache`) means "give
+  // me a fresh set". Client navigations (return from a detail page, the 换一批
+  // redirect) don't send this header, so they keep the current set.
+  const cc = request.headers.get("Cache-Control") || "";
+  const isReload = cc.includes("max-age=0") || cc.includes("no-cache");
+
+  let homeSeed = session.get("rk");
+  let recentSeed = session.get("rcr");
+  let setCookie = false;
+
+  if (isReload) {
+    homeSeed = rand();
+    recentSeed = rand();
+    session.set("rk", homeSeed);
+    session.set("rcr", recentSeed);
+    setCookie = true;
+  } else {
+    if (!homeSeed || shuffle === "random") {
+      homeSeed = rand();
+      session.set("rk", homeSeed);
+      setCookie = true;
+    }
+    if (!recentSeed || shuffle === "recent") {
+      recentSeed = rand();
+      session.set("rcr", recentSeed);
+      setCookie = true;
+    }
+  }
+
+  // 换一批 carries ?shuffle → strip it with a redirect to a clean URL. (A reload
+  // never redirects — it renders the new set directly — so it can't loop.)
+  if (shuffle) {
+    return redirect(shuffle === "recent" ? "/#recent-updates" : "/#random-albums", {
+      headers: { "Set-Cookie": await commitSession(session) },
+    });
+  }
+
   const randomSeed = seedToUnit(homeSeed);
-  const recentSeed = url.searchParams.get("recent") || Math.random().toString(36).slice(2, 12);
   const baseAlbumQuery = `
     SELECT id, title, cover_url, photo_count
     FROM albums
@@ -117,9 +203,14 @@ export const loader = async ({ request, context }: LoaderFunctionArgs) => {
     href: `/telegraph-album/${encodeId(album.id)}`,
   }));
 
+  const respHeaders: Record<string, string> = { "Cache-Control": "no-store" };
+  // Persist freshly created / reloaded seeds (the 换一批 path already committed
+  // via its redirect and returned earlier).
+  if (setCookie) respHeaders["Set-Cookie"] = await commitSession(session);
+
   return json(
-    { isVerified: true, albums: normalizedAlbums, recentAlbums: normalizedRecentAlbums, homeSeed },
-    { headers: { "Cache-Control": "private, max-age=180" } }
+    { isVerified: true, albums: normalizedAlbums, recentAlbums: normalizedRecentAlbums },
+    { headers: respHeaders }
   );
 };
 
@@ -181,19 +272,20 @@ function BrandHeader() {
   );
 }
 
-function AlbumCard({ album, idx }: { album: Album; idx: number }) {
+function AlbumCard({ album, idx, instant }: { album: Album; idx: number; instant?: boolean }) {
   return (
     <Link
       to={album.href}
-      className="album-card stagger-in"
-      style={{
-        animationDelay: `${Math.min(idx * 40, 600)}ms`,
-        transform: "translateY(12px)",
-      }}
+      className={`album-card${instant ? "" : " stagger-in"}`}
+      style={
+        instant
+          ? undefined
+          : { animationDelay: `${Math.min(idx * 40, 600)}ms`, transform: "translateY(12px)" }
+      }
     >
       <div className="album-cover">
         {album.cover ? (
-          <LazyImg src={album.cover} alt={album.title} eager={idx < 8} />
+          <LazyImg src={album.cover} alt={album.title} eager={idx < 8} instant={instant} />
         ) : null}
         <div className="album-overlay">
           <div className="album-overlay-title">{album.title}</div>
@@ -213,7 +305,7 @@ function RefreshButton() {
   const [spinning, setSpinning] = useState(false);
   return (
     <Link
-      to={`/?r=${Math.random().toString(36).slice(2, 8)}`}
+      to="/?shuffle=random#random-albums"
       className={`refresh-btn ${spinning ? "spinning" : ""}`}
       onClick={() => {
         setSpinning(true);
@@ -229,16 +321,11 @@ function RefreshButton() {
   );
 }
 
-function RecentRefreshButton({ homeSeed }: { homeSeed: string }) {
+function RecentRefreshButton() {
   const [spinning, setSpinning] = useState(false);
-  const params = new URLSearchParams({
-    r: homeSeed,
-    recent: Math.random().toString(36).slice(2, 10),
-  });
-
   return (
     <Link
-      to={`/?${params.toString()}#recent-updates`}
+      to="/?shuffle=recent#recent-updates"
       className={`refresh-btn ${spinning ? "spinning" : ""}`}
       onClick={() => {
         setSpinning(true);
@@ -253,17 +340,50 @@ function RecentRefreshButton({ homeSeed }: { homeSeed: string }) {
     </Link>
   );
 }
+
+// Whether the home page has already mounted in this SPA session. A POP back from
+// a detail page then skips the entry animation (feels instant), while first
+// load / 换一批 / reload still animate (new content).
+let homeVisited = false;
 
 export default function Index() {
   const loaderData = useLoaderData<typeof loader>();
   const isVerified = loaderData.isVerified;
   const albums = Array.isArray(loaderData.albums) ? loaderData.albums : [];
   const recentAlbums = Array.isArray(loaderData.recentAlbums) ? loaderData.recentAlbums : [];
-  const homeSeed = loaderData.homeSeed || "";
   const actionData = useActionData<typeof action>();
   const navigation = useNavigation();
+  const instant = useNavigationType() === "POP" && homeVisited;
+  useEffect(() => {
+    homeVisited = true;
+  }, []);
   const isSubmitting = navigation.state === "submitting";
   const formRef = useRef<HTMLFormElement>(null);
+  const turnstileRef = useRef<TurnstileInstance | undefined>(undefined);
+  const retriesRef = useRef(0);
+  const [failed, setFailed] = useState(false);
+  const [widgetError, setWidgetError] = useState(false);
+  const MAX_RETRIES = 2;
+
+  // Server rejected the token (expired/duplicate/transient) → fetch a fresh
+  // token and let onSuccess auto-resubmit, capped so a hard failure (e.g. bad
+  // secret) can't loop forever.
+  useEffect(() => {
+    if (!actionData?.error) return;
+    if (retriesRef.current >= MAX_RETRIES) {
+      setFailed(true);
+      return;
+    }
+    retriesRef.current += 1;
+    turnstileRef.current?.reset();
+  }, [actionData]);
+
+  const manualRetry = () => {
+    retriesRef.current = 0;
+    setFailed(false);
+    setWidgetError(false);
+    turnstileRef.current?.reset();
+  };
 
   if (!isVerified) {
     return (
@@ -279,15 +399,47 @@ export default function Index() {
           <p className="gate-hint">请完成验证以访问图库</p>
           <Form method="post" ref={formRef}>
             <Turnstile
+              ref={turnstileRef}
               siteKey={SITE_KEY}
-              options={{ theme: "auto", size: "flexible" }}
-              onSuccess={() => {
-                if (formRef.current) formRef.current.requestSubmit();
+              options={{
+                theme: "auto",
+                size: "flexible",
+                retry: "auto",
+                refreshExpired: "auto",
+                appearance: "always",
               }}
+              onSuccess={() => {
+                setWidgetError(false);
+                // idle-only avoids a double submit if a refresh fires onSuccess again
+                if (navigation.state === "idle" && formRef.current) {
+                  formRef.current.requestSubmit();
+                }
+              }}
+              onExpire={() => turnstileRef.current?.reset()}
+              onTimeout={() => turnstileRef.current?.reset()}
+              onError={() => setWidgetError(true)}
             />
           </Form>
-          {actionData?.error && <p className="gate-error">{actionData.error}</p>}
+
           {isSubmitting && <p className="gate-hint">验证中…</p>}
+
+          {failed ? (
+            <div className="gate-error">
+              <p>验证失败，请重试。</p>
+              <button type="button" className="gate-retry" onClick={manualRetry}>
+                重试
+              </button>
+            </div>
+          ) : widgetError ? (
+            <div className="gate-error">
+              <p>验证组件加载失败，请检查网络后重试。</p>
+              <button type="button" className="gate-retry" onClick={manualRetry}>
+                重试
+              </button>
+            </div>
+          ) : actionData?.error ? (
+            <p className="gate-hint">{actionData.error}</p>
+          ) : null}
         </div>
       </div>
     );
@@ -303,12 +455,12 @@ export default function Index() {
               <h2 className="section-title">最近更新</h2>
               <p className="section-sub">Telegraph Archive</p>
             </div>
-            <RecentRefreshButton homeSeed={homeSeed} />
+            <RecentRefreshButton />
           </div>
 
           <div className="albums-grid recent-grid">
             {(recentAlbums as Album[]).map((album, idx) => (
-              <AlbumCard key={album.id} album={album} idx={idx} />
+              <AlbumCard key={album.id} album={album} idx={idx} instant={instant} />
             ))}
           </div>
         </section>
@@ -324,7 +476,7 @@ export default function Index() {
 
           <div className="albums-grid">
             {(albums as Album[]).map((album, idx) => (
-              <AlbumCard key={album.id} album={album} idx={idx} />
+              <AlbumCard key={album.id} album={album} idx={idx} instant={instant} />
             ))}
           </div>
         </section>

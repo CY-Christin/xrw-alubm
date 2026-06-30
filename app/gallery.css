@@ -166,7 +166,28 @@ img { display: block; max-width: 100%; }
   color: #e07070;
   text-align: center;
   letter-spacing: 0.03em;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
 }
+
+.gate-retry {
+  display: inline-flex;
+  align-items: center;
+  padding: 7px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 200ms, border-color 200ms;
+}
+.gate-retry:hover { color: var(--accent); border-color: var(--accent); }
 
 .gate-submit {
   display: inline-flex;
@@ -801,6 +822,64 @@ img { display: block; max-width: 100%; }
   display: inline-flex;
   align-items: center;
   gap: clamp(12px, 2vw, 18px);
+}
+
+/* Album-level like, sits under the title */
+.detail-like-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: clamp(-28px, -3vw, -40px) 0 clamp(40px, 5vw, 64px);
+}
+
+.album-like {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-feature-settings: "tnum";
+  cursor: pointer;
+  transition: border-color 200ms, background 200ms, transform 120ms;
+}
+.album-like svg { display: block; }
+.album-like:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.album-like:active { transform: scale(0.96); }
+.album-like svg.popping { animation: likePop 360ms cubic-bezier(.2,.7,.3,1.4); }
+@keyframes likePop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.35); }
+  100% { transform: scale(1); }
+}
+
+.detail-like-hint {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+}
+
+/* Floating heart on double-tap inside the lightbox */
+.lb-heart {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  color: #ff4d6d;
+  pointer-events: none;
+  z-index: 20;
+  animation: lbHeart 720ms cubic-bezier(.2,.7,.3,1) forwards;
+  will-change: transform, opacity;
+}
+.lb-heart svg { display: block; filter: drop-shadow(0 2px 8px rgba(0,0,0,0.35)); }
+@keyframes lbHeart {
+  0%   { opacity: 0; transform: translate(-50%, -50%) scale(0.3) rotate(-8deg); }
+  25%  { opacity: 1; transform: translate(-50%, -50%) scale(1.15) rotate(4deg); }
+  55%  { opacity: 1; transform: translate(-50%, -60%) scale(1) rotate(0deg); }
+  100% { opacity: 0; transform: translate(-50%, -130%) scale(0.9) rotate(0deg); }
 }
 
 /* ============================================================

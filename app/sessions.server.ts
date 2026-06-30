@@ -2,6 +2,8 @@ import { createCookieSessionStorage } from "@remix-run/cloudflare";
 
 type SessionData = {
   isVerified: boolean;
+  rk?: string; // shuffle seed for the random ("随机漫游") section
+  rcr?: string; // shuffle seed for the recent ("最近更新") section
 };
 
 type SessionFlashData = {
