@@ -2,7 +2,7 @@
 
 一个图库前端 —— Remix + Cloudflare Pages（D1 / Turnstile）。
 
-**线上：** https://xrw-album.christin3.com
+**线上：** https://xrw-demo.christin3.com
 
 ## 特性
 
